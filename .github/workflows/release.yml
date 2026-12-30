@@ -1,0 +1,19 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: tools/package.sh "${GITHUB_REF_NAME#v}" dist
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "ProxStash ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md" dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}
