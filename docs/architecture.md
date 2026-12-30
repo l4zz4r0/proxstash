@@ -14,7 +14,7 @@ A single Go executable with no system dependencies. It holds the backup engine a
 | `internal/remote` | SSH, server identities, the scripts run on hosts |
 | `internal/archive` | Archive format, checks, extraction, comparison |
 | `internal/dest` | Destinations |
-| `internal/engine` | Queue, schedule, execution, retention |
+| `internal/engine` | Queue, schedule, execution, retention, restore and its rules |
 | `internal/i18n` | Languages |
 | `internal/web` | Local API; `ui/` holds the interface |
 | `internal/desktop` | Window, menu, autostart, notifications |
@@ -29,6 +29,14 @@ A single Go executable with no system dependencies. It holds the backup engine a
 6. It applies retention, only to series that have just received a new archive in that destination.
 
 Up to five backups run together, never two on the same host. Those copying guests run one at a time.
+
+## How a restore runs
+
+1. `MakePlan` compares the manifest with the checksum, owner and permissions of each file on the host. `rules.go` decides what may be restored.
+2. `Restore` queues the choice, so it never runs together with a backup of the same host.
+3. It reads the whole backup, checks host name and cluster membership again, and downloads the current files to `restores/ID/` as a normal archive. If any differs from the comparison, it stops.
+4. For each file it notes it in `journal.json`, then sends the content to a temporary file beside the original. The host checks the checksum, sets owner and permissions, and renames it into place. A lost connection leaves the original untouched and removes the temporary file.
+5. Undoing goes through the journal and touches only files that still have the restored content.
 
 ## Files
 

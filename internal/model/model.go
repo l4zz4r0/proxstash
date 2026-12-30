@@ -150,6 +150,9 @@ type Run struct {
 	Bytes     int64      `json:"bytes"`
 	Artifacts []Artifact `json:"artifacts"`
 	Log       []LogLine  `json:"log"`
+	Kind      string     `json:"kind,omitempty"`    // empty for a backup, restore, undo
+	HostID    string     `json:"hostId,omitempty"`  // restore and undo only
+	CanUndo   bool       `json:"canUndo,omitempty"` // a restore whose previous files can be put back
 }
 
 func NewID() string {

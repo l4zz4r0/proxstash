@@ -28,6 +28,12 @@ The `.sha256` file next to each archive detects accidental damage, not tampering
 
 Anyone holding a destination's credentials can delete the backups in it. A second copy on a disk that is usually disconnected, or an S3 bucket with object lock, protects against that.
 
+## Restoring
+
+ProxStash writes to a host only when you confirm a restore or its undoing. The choice is checked by the program, not only by the window: refused files stay refused, and links and programs with special permissions are never written. Content is compared with the checksum in the backup before it replaces anything, but whoever can alter an unencrypted backup can alter that too: look at the differences first.
+
+The files replaced are kept on your computer (see [Restoring](restore.md)), readable by your user only, and encrypted with the backup's passphrase if it has one.
+
 ## Samba shares
 
 Traffic is always signed, so it cannot be altered on the way, but it is encrypted only if the server requires it. Guest access and SMB1 are not supported.

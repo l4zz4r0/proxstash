@@ -89,6 +89,30 @@ func (p progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// folders lists the folders an archive leaves empty when it is the last one of
+// its backup: that of the backup, then that of the host.
+func folders(name string) []string {
+	if strings.Count(name, "/") != 2 {
+		return nil
+	}
+	job := path.Dir(name)
+	return []string{job, path.Dir(job)}
+}
+
+// inFolder makes the folder of a file and runs use, which must put something in
+// it. It tries again if a deletion removed the still empty folder in between.
+func inFolder(mkdir, use func() error) (err error) {
+	for range 10 {
+		if err = mkdir(); err == nil {
+			err = use()
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return err
+}
+
 // ---- local folders, including mounted network shares and external disks
 
 type Folder struct{ root string }
@@ -166,10 +190,7 @@ func (f *Folder) Adopt(local, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	return os.Rename(local, p)
+	return inFolder(func() error { return os.MkdirAll(filepath.Dir(p), 0o700) }, func() error { return os.Rename(local, p) })
 }
 
 func (f *Folder) Put(ctx context.Context, name, local string, progress func(int64)) error {
@@ -180,16 +201,17 @@ func (f *Folder) Put(ctx context.Context, name, local string, progress func(int6
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
 	in, err := os.Open(local)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 	tmp := p + ".partial"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	var out *os.File
+	err = inFolder(func() error { return os.MkdirAll(filepath.Dir(p), 0o700) }, func() (err error) {
+		out, err = os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -263,11 +285,17 @@ func (f *Folder) Delete(_ context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	err = os.Remove(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return err
+	for _, d := range folders(name) {
+		// Remove refuses a folder that is not empty. A link must stay.
+		d := filepath.Join(f.root, filepath.FromSlash(d))
+		if i, err := os.Lstat(d); err != nil || !i.IsDir() || os.Remove(d) != nil {
+			break
+		}
+	}
+	return nil
 }
 func (f *Folder) Close() error { return nil }
 
@@ -305,11 +333,12 @@ func (f *SFTP) Put(ctx context.Context, name, local string, progress func(int64)
 		return err
 	}
 	p := path.Join(f.root, name)
-	if err := f.s.MkdirAll(path.Dir(p)); err != nil {
-		return err
-	}
 	tmp := p + ".partial"
-	out, err := f.s.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY)
+	var out *sftp.File
+	err = inFolder(func() error { return f.s.MkdirAll(path.Dir(p)) }, func() (err error) {
+		out, err = f.s.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -376,11 +405,15 @@ func (f *SFTP) List(ctx context.Context) ([]Item, error) {
 }
 
 func (f *SFTP) Delete(_ context.Context, name string) error {
-	err := f.s.Remove(path.Join(f.root, name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := f.s.Remove(path.Join(f.root, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return err
+	for _, d := range folders(name) {
+		if f.s.RemoveDirectory(path.Join(f.root, d)) != nil {
+			break // not empty
+		}
+	}
+	return nil
 }
 
 func (f *SFTP) Close() error { f.s.Close(); return f.c.Close() }

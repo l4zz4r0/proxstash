@@ -54,6 +54,7 @@ type Server struct {
 	seen    bool      // whether one was ever open
 	idle    time.Time // when the last one closed
 	closing chan struct{}
+	plans   map[string]*engine.Plan // comparisons shown in the window
 }
 
 func token() string {
@@ -65,7 +66,7 @@ func token() string {
 }
 
 func New(v *vault.Vault, e *engine.Engine, addr, version string, quit func()) *Server {
-	return &Server{V: v, E: e, Addr: addr, Version: version, Quit: quit, Secret: token(), session: token(), tickets: map[string]time.Time{},
+	return &Server{V: v, E: e, Addr: addr, Version: version, Quit: quit, Secret: token(), session: token(), tickets: map[string]time.Time{}, plans: map[string]*engine.Plan{},
 		idle: time.Now(), closing: make(chan struct{})}
 }
 
@@ -347,6 +348,19 @@ func (s *Server) routes() map[string]apiFunc {
 				return map[string]any{"tooBig": true}, nil
 			}
 			return map[string]any{"lines": d}, nil
+		}),
+		"restore/plan":  s.arch(s.restorePlan),
+		"restore/diff":  on(s.restoreDiff),
+		"restore/apply": on(s.restoreApply),
+		"restore/undo": on(func(_ context.Context, q struct {
+			ID   string `json:"id"`
+			Pass string `json:"pass"`
+		}) (any, error) {
+			if p := s.E.RestoreSource(q.ID); p != "" {
+				q.Pass = s.pass(archReq{Pass: q.Pass}, p)
+			}
+			id, err := s.E.Undo(q.ID, q.Pass)
+			return map[string]string{"id": id}, err
 		}),
 		"fs":    on(s.browse),
 		"mkdir": on(s.mkdir),
@@ -805,6 +819,117 @@ func (s *Server) member(ctx context.Context, st dest.Store, q archReq, p string)
 	var b capped
 	err = archive.ReadMember(r, p, s.pass(q, p), q.Member, &b)
 	return b.Bytes(), err
+}
+
+// restorePlan compares a backup with the host it came from.
+func (s *Server) restorePlan(ctx context.Context, st dest.Store, q archReq) (any, error) {
+	c, err := s.V.Get()
+	if err != nil {
+		return nil, err
+	}
+	h := engine.ArchiveHost(&c, q.Path)
+	if h == nil {
+		return nil, i18n.New("the host of this backup is no longer in the list: add it again with the same name")
+	}
+	m, _, err := s.manifest(ctx, st, q, q.Path)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.E.MakePlan(ctx, h, q.DestID, q.Path, s.pass(q, q.Path), m)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, o := range s.plans {
+		if o.Expired() {
+			delete(s.plans, id)
+		}
+	}
+	s.plans[p.ID] = p
+	return p, nil
+}
+
+func (s *Server) plan(id string) (*engine.Plan, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.plans[id]; p != nil && !p.Expired() {
+		return p, nil
+	}
+	return nil, i18n.New("the comparison is no longer recent: open it again")
+}
+
+// restoreDiff shows what putting a file back would change.
+func (s *Server) restoreDiff(ctx context.Context, q struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}) (any, error) {
+	p, err := s.plan(q.ID)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(p.Items, func(it engine.Item) bool { return it.Path == q.Path })
+	if i < 0 {
+		return nil, i18n.New("file not present in the archive")
+	}
+	c, err := s.V.Get()
+	if err != nil {
+		return nil, err
+	}
+	h := c.Host(p.HostID)
+	if h == nil {
+		return nil, i18n.New("host not found")
+	}
+	destID, name, pass := p.Archive()
+	st, err := s.open(ctx, destID)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	b, err := s.member(ctx, st, archReq{Pass: pass, Member: "files/" + q.Path}, name)
+	if err != nil {
+		return nil, err
+	}
+	var a capped
+	if k := p.Items[i].Kind; k == "changed" || k == "attributes" {
+		cl, err := remote.Dial(ctx, remote.HostTarget(h))
+		if err != nil {
+			return nil, err
+		}
+		defer cl.Close()
+		if err := (remote.Restorer{Run: cl, Root: "/"}).Read(q.Path, &a); err != nil {
+			return nil, err
+		}
+	}
+	if !archive.IsText(a.Bytes()) || !archive.IsText(b) {
+		return map[string]any{"binary": true}, nil
+	}
+	d, ok := archive.Diff(a.Bytes(), b)
+	if !ok {
+		return map[string]any{"tooBig": true}, nil
+	}
+	return map[string]any{"lines": d}, nil
+}
+
+func (s *Server) restoreApply(_ context.Context, q struct {
+	ID      string   `json:"id"`
+	Paths   []string `json:"paths"`
+	Confirm string   `json:"confirm"`
+}) (any, error) {
+	p, err := s.plan(q.ID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(q.Confirm) != p.HostName {
+		return nil, i18n.New("the name written is not that of the host")
+	}
+	id, err := s.E.Restore(p, q.Paths)
+	if err == nil {
+		s.mu.Lock()
+		delete(s.plans, q.ID)
+		s.mu.Unlock()
+	}
+	return map[string]string{"id": id}, err
 }
 
 func absDir(d string) (string, error) {

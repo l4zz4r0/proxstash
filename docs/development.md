@@ -10,17 +10,18 @@ Options: `-background` (no window), `-print-url` (print the address), `-dir` (da
 
 ## Releasing
 
-Update `CHANGELOG.md`, then push a tag such as `v2.0.2`. The *Release* workflow tests, builds every package and creates a draft release to review and publish.
+Update `CHANGELOG.md`, then push a tag such as `v2.1.0`. The *Release* workflow tests, builds every package and creates a draft release to review and publish.
 
 To build one by hand:
 
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=2.0.2" -o proxstash .
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=2.1.0" -o proxstash .
 
 For Windows add `-H windowsgui` to the linker flags.
 
 ## Rules
 
 - On hosts, only programs that Proxmox already includes, and no files left behind.
+- Only `remote.Restorer` writes to a host. A kind of file is allowed in `engine/rules.go` only if a mistake with it cannot cut the host off.
 - Every value placed in a remote script goes through `remote.Quote`.
 - A failure must never cause good copies to be deleted.
 - No secrets in API answers, logs or history. The only exception is `job/passphrase`, at the user's request.

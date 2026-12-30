@@ -209,11 +209,12 @@ func (f *SMB) Put(ctx context.Context, name, local string, progress func(int64))
 		return err
 	}
 	p := f.path(name)
-	if err := mkdirSMB(sh, path.Dir(p)); err != nil {
-		return smbError(err)
-	}
 	tmp := p + ".partial"
-	out, err := sh.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	var out *smb2.File
+	err = inFolder(func() error { return mkdirSMB(sh, path.Dir(p)) }, func() (err error) {
+		out, err = sh.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		return err
+	})
 	if err != nil {
 		return smbError(err)
 	}
@@ -294,11 +295,16 @@ func (f *SMB) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	err = sh.Remove(f.path(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if err := sh.Remove(f.path(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return smbError(err)
 	}
-	return smbError(err)
+	for _, d := range folders(name) {
+		// Look first: not every server refuses to delete a folder with files.
+		if l, err := sh.ReadDir(f.path(d)); err != nil || len(l) > 0 || sh.Remove(f.path(d)) != nil {
+			break
+		}
+	}
+	return nil
 }
 
 func (f *SMB) Close() error {

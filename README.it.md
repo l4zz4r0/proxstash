@@ -13,6 +13,7 @@ ProxStash si collega a Proxmox VE e Proxmox Backup Server via SSH e ne salva la 
 - **VM e container** (facoltativo): copie complete con `vzdump`, trasmesse direttamente alla destinazione
 - **Molti host insieme**: incolli un elenco di nomi e indirizzi; girano fino a cinque backup alla volta
 - **Sfogliare, estrarre, confrontare** i backup e vedere che cosa è cambiato tra due date
+- **Ripristino guidato** dei file di configurazione: vedi che cosa cambia sull'host, rimetti solo ciò che scegli e puoi annullare
 - **Più destinazioni** per ogni backup, cifratura facoltativa nel formato aperto [age](https://age-encryption.org), pianificazione e regole di conservazione
 
 ## Avvio
@@ -26,7 +27,7 @@ Poi *Impostazioni, Aggiungi al menu*. Per Windows e macOS vedi il [README in ing
 
 ## Da sapere
 
-- **Il ripristino è manuale**: estrai i file e li ricopi tu. Provalo prima di averne bisogno: [guida in inglese](docs/restore.md).
+- **Il ripristino guidato vale per i normali file di configurazione.** Rete, dischi, accessi, cluster e macchine virtuali si ripristinano a mano: [guida in inglese](docs/restore.md). Provalo prima di averne bisogno.
 - Chiudendo la finestra il programma si chiude, dopo aver finito i backup in corso. I backup pianificati partono solo mentre è aperto, a meno di attivare *Backup in sottofondo*.
 - I backup contengono chiavi private e hash delle password. La cifratura è spenta finché non la attivi.
 - Il contenuto dei datastore PBS non viene copiato: solo la configurazione.

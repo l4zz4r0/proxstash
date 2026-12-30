@@ -116,6 +116,10 @@ pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:52vh;overflo
 .ex{display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
 .ex .box{max-height:52vh}
 .ex .box button[aria-current]{background:var(--slot);font-weight:600}
+.box .cap{font-weight:650;font-size:13.5px;background:var(--slot);position:sticky;top:0}
+.box .pick{display:flex;align-items:center;gap:10px;padding:0 0 0 11px}
+.box .pick button{border:0;padding:7px 11px 7px 0;flex:1;min-width:0;overflow-wrap:anywhere}
+.pick input{margin:0}.nopick{width:17px;flex:none}
 .add{color:var(--ok-t)}.del{color:var(--err-t)}
 .gate{min-height:100vh;display:grid;place-items:center;padding:24px}
 .gate>div{width:min(560px,100%);display:grid;gap:18px}

@@ -1,6 +1,30 @@
 # Restoring
 
-ProxStash never writes configuration to a host. You extract the files on your computer and copy them back yourself.
+Single configuration files can be put back from the window. Everything else is extracted on your computer and copied back by hand.
+
+## Configuration files, guided
+
+1. In *Archives*, open a configuration backup and press *Restore to the host…*. ProxStash compares it with the host. Nothing is written.
+2. Select a file to see what restoring it would change, and tick the ones you want.
+3. Press *Continue*, check the list and write the name of the host.
+
+The current files are first copied to your computer and checked, and only then replaced, one at a time. Each one is replaced in a single step, after its new content has arrived complete, with the owner and permissions it had. If a file has changed since the comparison, ProxStash stops without touching it.
+
+Services are not restarted. When ProxStash knows the command that makes a file effective, it shows it at the end.
+
+**To undo**, open the restore in *Activity* and press *Undo the restore*. It needs the host to be reachable. Files changed again in the meantime are left alone. The previous files of the latest 50 restores are kept in `restores/`, inside the program's data folder (`~/.config/proxstash` on Linux), encrypted if the backup was.
+
+Some files can only be compared:
+
+| Files | Why |
+|---|---|
+| Network, disks, start-up, SSH, users and passwords | A mistake can cut the host off or stop it from starting |
+| Everything in `/etc/pve` on a cluster | A change reaches every node |
+| Corosync, Ceph, `config.db`, certificates and keys | They must match the state of the cluster |
+
+On a standalone Proxmox VE host you can restore storage, firewall, scheduled jobs, notifications and guest configurations. They take effect at once.
+
+Links are not compared, and files created after the backup are not listed or deleted. A backup can be restored only to the host it came from, recognised by its host name.
 
 ## A virtual machine or a container
 
@@ -17,7 +41,7 @@ ProxStash never writes configuration to a host. You extract the files on your co
 
 **For a trial, use a free ID** and do not run the copy together with the original: they would share the same network address. Do not rename the files, because Proxmox recognises them by name.
 
-## A configuration file
+## A configuration file, by hand
 
 1. In *Archives*, open a configuration backup and press *Browse files*.
 2. Find the file and press *Extract this file*. It lands in a `files/…` subfolder.

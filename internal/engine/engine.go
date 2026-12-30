@@ -41,6 +41,7 @@ type Engine struct {
 	pending []*model.Run
 	cancels map[string]context.CancelFunc // running
 	loads   map[string]load               // waiting or running
+	tasks   map[string]*task              // restores waiting or running
 	wake    chan struct{}
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -49,7 +50,7 @@ type Engine struct {
 
 func New(dir string, v *vault.Vault) *Engine {
 	ctx, stop := context.WithCancel(context.Background())
-	e := &Engine{V: v, dir: dir, cancels: map[string]context.CancelFunc{}, loads: map[string]load{}, wake: make(chan struct{}, 1), ctx: ctx, stop: stop}
+	e := &Engine{V: v, dir: dir, cancels: map[string]context.CancelFunc{}, loads: map[string]load{}, tasks: map[string]*task{}, wake: make(chan struct{}, 1), ctx: ctx, stop: stop}
 	if b, err := os.ReadFile(e.path()); err == nil {
 		if err := json.Unmarshal(b, &e.st); err != nil {
 			log.Printf("unreadable history, starting a new one: %v", err)
@@ -63,7 +64,7 @@ func New(dir string, v *vault.Vault) *Engine {
 	for _, r := range e.st.Runs {
 		if r.Status == model.StatusRunning || r.Status == model.StatusQueued {
 			r.Status, r.End, r.Step = model.StatusError, time.Now(), ""
-			r.Log = append(r.Log, model.LogLine{Time: r.End, Level: "error", Text: i18n.T("The program was closed during the backup")})
+			r.Log = append(r.Log, model.LogLine{Time: r.End, Level: "error", Text: closedText(r)})
 		}
 	}
 	return e
@@ -177,6 +178,7 @@ func (e *Engine) Cancel(id string) {
 		if r.ID == id {
 			e.pending = slices.Delete(e.pending, i, i+1)
 			delete(e.loads, id)
+			delete(e.tasks, id)
 			r.Status, r.End, r.Step = model.StatusCancelled, time.Now(), ""
 			e.saveLocked()
 			return
@@ -289,16 +291,25 @@ func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, r *mode
 	defer e.wg.Done()
 	defer cancel()
 	x := &run{e: e, r: r, ctx: ctx}
-	err := x.do()
+	e.mu.Lock()
+	t := e.tasks[r.ID]
+	e.mu.Unlock()
+	var err error
+	if t != nil {
+		err = x.restore(t)
+	} else {
+		err = x.do()
+	}
 
 	e.mu.Lock()
+	delete(e.tasks, r.ID)
 	delete(e.cancels, r.ID)
 	delete(e.loads, r.ID)
 	r.End, r.Step = time.Now(), ""
 	switch {
 	case ctx.Err() != nil:
 		r.Status = model.StatusCancelled
-		x.logLocked("warn", i18n.T("Backup cancelled"))
+		x.logLocked("warn", cancelledText(r))
 	case err != nil:
 		r.Status = model.StatusError
 		x.logLocked("error", err.Error())
@@ -313,13 +324,27 @@ func (e *Engine) execute(ctx context.Context, cancel context.CancelFunc, r *mode
 	e.saveLocked()
 	e.mu.Unlock()
 	e.poke()
-	if e.Notify != nil && (status == model.StatusError || status == model.StatusWarning) {
+	if t == nil && e.Notify != nil && (status == model.StatusError || status == model.StatusWarning) {
 		msg := i18n.T("Backup completed with warnings")
 		if status == model.StatusError {
 			msg = i18n.T("Backup failed")
 		}
 		e.Notify(msg, name+" ("+host+")")
 	}
+}
+
+func closedText(r *model.Run) string {
+	if r.Kind != "" {
+		return i18n.T("The program was closed during the restore: some files may already be in place")
+	}
+	return i18n.T("The program was closed during the backup")
+}
+
+func cancelledText(r *model.Run) string {
+	if r.Kind != "" {
+		return i18n.T("Stopped: the files already written stay in place")
+	}
+	return i18n.T("Backup cancelled")
 }
 
 type target struct {

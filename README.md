@@ -15,6 +15,7 @@ ProxStash connects to Proxmox VE and Proxmox Backup Server over SSH and saves th
 - **Virtual machines and containers** (optional): full `vzdump` copies, streamed straight to the destination without using space on the host
 - **Many hosts at once**: paste a list of names and addresses; up to five backups run together
 - **Browse, extract, compare**: open any backup, read its files, see exactly what changed between two dates
+- **Guided restore** of configuration files: see how the host differs, put back only what you choose, undo if needed
 - **Several destinations** for each backup, optional encryption in the open [age](https://age-encryption.org) format, schedules and retention rules
 - **English and Italian**, following the language of your computer
 
@@ -47,7 +48,7 @@ For several hosts, use *Hosts, Add several hosts* and paste one `name address` p
 
 ## Good to know
 
-- **Restoring is manual.** You extract the files and copy them back yourself: see [Restoring](docs/restore.md). Try it before you need it.
+- **Guided restore covers ordinary configuration files.** Network, disks, access and cluster files, and virtual machines, are restored by hand: see [Restoring](docs/restore.md). Try it before you need it.
 - Closing the window quits the program, after finishing any running backup. Scheduled backups start only while it is open, unless you turn on *Background backups* in the settings.
 - Backups contain private keys and password hashes. Encryption is off until you turn it on: see [Security](docs/security.md).
 - Guest copies are always full. For many large guests, Proxmox Backup Server is a better tool.
@@ -55,7 +56,7 @@ For several hosts, use *Hosts, Add several hosts* and paste one `name address` p
 
 ## Status
 
-Tested on real hosts: configuration backups of Proxmox VE 9.3 (standalone, and a three-node cluster with Ceph) and Proxmox Backup Server 4.2; backup and restore of an unprivileged container and of a VM with an empty disk. **Not yet tested on real systems**: a VM with data, commercial NAS and Windows shares, real S3 services, and the Windows, macOS and Linux ARM builds. Reports are welcome.
+Tested on real hosts: configuration backups of Proxmox VE 9.3 (standalone, and a three-node cluster with Ceph) and Proxmox Backup Server 4.2; backup and restore of an unprivileged container and of a VM with an empty disk; guided restore and undo of single files, in `/etc` and in `/etc/pve`, on a standalone host. **Not yet tested on real systems**: a VM with data, commercial NAS and Windows shares, real S3 services, and the Windows, macOS and Linux ARM builds. Reports are welcome.
 
 ## Documentation
 

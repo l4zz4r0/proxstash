@@ -375,9 +375,15 @@ function jobForm(o) {
 }
 
 // ---- runs
+const runName = r => r.kind === "restore" ? L("Restore") : r.kind === "undo" ? L("Undo of a restore") : r.jobName;
+async function undoRestore(r, d) {
+  if (!await ask(L("Put the previous files back?"), [h("p", {}, L("The files replaced by this restore on {0} go back to what they were. Those that did not exist are removed.", r.hostName)),
+    h("p", {style: "margin-top:8px"}, L("A file changed again in the meantime is left alone."))], L("Undo the restore"), true)) return;
+  try { const x = await withPass("restore/undo", {id: r.id, path: "undo/" + r.id}); d.close(); await refresh(); runDialog(x.id); } catch (e) { toast(e.message, true); }
+}
 async function runDialog(id) {
   const body = h("div", {class: "db", style: "padding:0"}), foot = h("div", {class: "row"});
-  const d = dialog(L("Backup details"), body, foot);
+  const d = dialog(L("Details"), body, foot);
   let last = "";
   const tick = async () => {
     if (!d.isConnected) return;
@@ -385,11 +391,11 @@ async function runDialog(id) {
       const r = await api("run", {id}), s = JSON.stringify(r), live = r.status === "running" || r.status === "queued";
       if (s !== last) {
         last = s;
-        body.replaceChildren(...[h("p", {}, h("strong", {}, r.jobName), L(" on "), r.hostName), h("p", {}, statusText(r), `, ${when(r.start)}` + (r.status === "queued" ? "" : L(", took {0}", lasted(r)))),
+        body.replaceChildren(...[h("p", {}, h("strong", {}, runName(r)), L(" on "), r.hostName), h("p", {}, statusText(r), `, ${when(r.start)}` + (r.status === "queued" ? "" : L(", took {0}", lasted(r)))),
           live && h("p", {class: "msg"}, r.step, r.bytes ? ` (${size(r.bytes)})` : ""),
           r.log && r.log.length ? h("ul", {class: "log"}, r.log.map(l => h("li", {class: {warn: "warning", error: "error"}[l.level] || ""}, h("span", {class: "dim num"}, new Date(l.time).toLocaleTimeString(LOCALE)), h("span", {}, l.text)))) : null,
           r.artifacts && r.artifacts.length ? h("div", {class: "scroll"}, h("table", {}, h("tr", {}, h("th", {}, L("Saved files")), h("th", {}, L("Where")), h("th", {class: "num"}, L("Size"))), r.artifacts.map(a => h("tr", {}, h("td", {}, a.name), h("td", {}, (a.dests || []).map(x => (byId(S.dests, x) || {name: L("deleted")}).name).join(", ")), h("td", {class: "num"}, size(a.size)))))) : null].filter(Boolean));
-        foot.replaceChildren(live ? h("button", {class: "btn bad", onclick: () => api("run/cancel", {id})}, L("Cancel backup")) : h("button", {class: "btn", onclick: () => d.close()}, L("Close")));
+        foot.replaceChildren(...live ? [h("button", {class: "btn bad", onclick: () => api("run/cancel", {id})}, r.kind ? L("Stop") : L("Cancel backup"))] : [r.canUndo && h("button", {class: "btn bad", onclick: () => undoRestore(r, d)}, L("Undo the restore")), h("button", {class: "btn", onclick: () => d.close()}, L("Close"))].filter(Boolean));
       }
       if (live) setTimeout(tick, 900);
     } catch (e) { toast(e.message, true); }
@@ -420,6 +426,7 @@ function archiveDialog(a) {
   const cmp = older.length ? h("select", {"aria-label": L("Compare with")}, older.map(x => h("option", {value: x.path, selected: x === before}, `${x.label}, ${when(x.time)}`))) : null;
   const d = dialog(L("{0} of {1}", kindName(a), a.hostName), [h("p", {class: "dim"}, `${when(a.time)}, ${size(a.size)}, ${a.encrypted ? L("encrypted") : L("not encrypted")}`), h("code", {}, a.file),
     h("div", {class: "row"}, a.kind === "config" && act(L("Browse files"), L("Opening…"), async () => { const r = await withPass("archive/open", q); explorer(a, q, r); }, "main"),
+      a.kind === "config" && act(L("Restore to the host…"), L("Comparing with the host…"), async () => { const r = await withPass("restore/plan", q); restoreDialog(a, r); }),
       act(L("Check integrity"), L("Reading everything back…"), async () => { const r = await withPass("archive/verify", q); out.replaceChildren(h("p", {class: "msg ok"}, r.message)); }),
       act(a.encrypted ? L("Save a decrypted copy") : L("Save a copy"), L("Copying…"), async () => { const dir = await chooser(S.home); if (!dir) return; const r = await withPass("archive/copy", {...q, dir}); out.replaceChildren(h("p", {class: "msg ok"}, L("Saved in {0}", r.path))); })),
     cmp && h("div", {class: "row", style: "flex-wrap:nowrap"}, cmp, act(L("See what changed"), L("Comparing…"), async () => { const other = cmp.value; const r = await withPass("archive/compare", {...q, other}); changes(a, {...q, other}, r.changes); })),
@@ -461,6 +468,59 @@ function explorer(a, q, r) {
     h("div", {class: "row"}, h("button", {class: "btn", onclick: () => { find.value = ""; dir = "files"; draw(); }}, L("Host files")), h("button", {class: "btn", onclick: () => { find.value = ""; dir = "inventory"; draw(); }}, L("Inventory"))),
     h("div", {class: "ex"}, h("div", {class: "db", style: "padding:0;gap:8px"}, find, at, box), view)], [here, all], true);
   draw();
+}
+// restoreDialog shows how the host differs from a backup and lets the person
+// choose what to put back. Nothing is written before the last confirmation.
+function restoreDialog(a, plan) {
+  const K = {changed: [L("Different"), "warning"], missing: [L("Missing"), "error"], attributes: [L("Permissions"), "warning"], other: [L("Different"), "warning"]};
+  const picked = new Set(), can = plan.items.filter(x => !x.refused), cannot = plan.items.filter(x => x.refused);
+  const view = h("div", {}, h("p", {class: "dim"}, L("Choose a file to see what restoring it would change."))), box = h("div", {class: "box"});
+  const find = h("input", {type: "search", placeholder: L("Search by name"), "aria-label": L("Search by name"), oninput: () => draw()});
+  const count = h("span", {class: "dim", "aria-live": "polite"});
+  const open = async (x, b) => {
+    for (const e of box.querySelectorAll("[aria-current]")) e.removeAttribute("aria-current");
+    b.setAttribute("aria-current", "true");
+    const top = [h("h3", {style: "overflow-wrap:anywhere"}, "/" + x.path), x.refused ? h("p", {class: "msg", style: "margin:10px 0"}, L("Only to compare: {0}. To put it back, extract it and follow the guide.", x.refused)) : x.caution && h("p", {class: "msg warning", style: "margin:10px 0"}, x.caution)].filter(Boolean);
+    const set = (...y) => { if (b.hasAttribute("aria-current")) view.replaceChildren(...top, ...y); };
+    set(h("p", {class: "dim"}, L("Opening…")));
+    try {
+      const r = await api("restore/diff", {id: plan.id, path: x.path});
+      if (r.binary || r.tooBig) return set(h("p", {class: "dim"}, r.binary ? L("Binary file: the content differs.") : L("File too large to show the differences.")));
+      if (!(r.lines || []).some(l => l.op === "+" || l.op === "-")) return set(h("p", {class: "dim"}, x.kind === "missing" ? L("(empty)") : L("The content is identical: permissions or owner changed.")));
+      set(h("p", {class: "small dim", style: "margin:6px 0"}, h("span", {class: "del"}, "- " + L("on the host now")), "   ", h("span", {class: "add"}, "+ " + L("in the backup"))),
+        h("pre", {tabindex: 0}, r.lines.map(l => h("div", {class: {"+": "add", "-": "del"}[l.op] || "dim"}, l.op + " " + l.text))));
+    } catch (e) { set(h("p", {class: "msg error"}, e.message)); }
+  };
+  const row = x => {
+    const b = h("button", {onclick: () => open(x, b)}, h("span", {class: K[x.kind][1] + " small"}, K[x.kind][0]), " /" + x.path);
+    return h("div", {class: "pick"}, x.refused ? h("span", {class: "nopick"}) : h("input", {type: "checkbox", checked: picked.has(x.path), "aria-label": "/" + x.path, onchange: e => { if (e.target.checked) picked.add(x.path); else picked.delete(x.path); sync(); }}), b);
+  };
+  const draw = () => {
+    const s = find.value.trim().toLowerCase(), f = l => l.filter(x => x.path.toLowerCase().includes(s)), one = f(can), two = f(cannot);
+    box.replaceChildren(...[one.length > 0 && h("div", {class: "cap"}, L("Can be restored")), ...one.map(row), two.length > 0 && h("div", {class: "cap"}, L("Only to compare")), ...two.map(row),
+      !one.length && !two.length && h("div", {class: "dim"}, L("Nothing here"))].filter(Boolean));
+  };
+  const next = h("button", {class: "btn main", onclick: () => confirmRestore(a, plan, plan.items.filter(x => picked.has(x.path)), d)}, L("Continue"));
+  const sync = () => { next.disabled = !picked.size; count.textContent = picked.size === 1 ? L("1 file chosen") : L("{0} files chosen", picked.size); };
+  const d = dialog(L("Restore to {0}", plan.hostName), [h("p", {class: "dim"}, L("Backup of {0}. Files identical on the host: {1}.", when(a.time), plan.same)),
+    plan.warnings.map(w => h("p", {class: "msg warning"}, w)),
+    plan.items.length ? h("div", {class: "ex"}, h("div", {class: "db", style: "padding:0;gap:8px"}, find, box), view) : h("p", {}, L("No differences: the host has the same files as the backup."))],
+    plan.items.length ? [count, h("span", {class: "sp"}), h("button", {class: "btn", onclick: () => d.close()}, L("Close")), next] : null, true);
+  draw(); sync();
+}
+function confirmRestore(a, plan, items, before) {
+  const msg = h("div", {}), name = field("confirm", L("To confirm, write the name of the host: {0}", plan.hostName), "");
+  const go = h("button", {class: "btn bad", disabled: true, onclick: () => busy(go, L("One moment…"), async () => {
+    const r = await api("restore/apply", {id: plan.id, paths: items.map(x => x.path), confirm: $(name, "input").value});
+    d.close(); before.close(); for (const o of document.querySelectorAll("dialog")) o.close();
+    await refresh(); runDialog(r.id);
+  }, e => msg.replaceChildren(h("p", {class: "msg error"}, e.message)))}, L("Restore these files"));
+  name.addEventListener("input", () => { go.disabled = $(name, "input").value.trim() !== plan.hostName; });
+  name.addEventListener("keydown", e => { if (e.key === "Enter" && !go.disabled) go.click(); });
+  const d = dialog(L("Restore these files to {0}?", plan.hostName), [h("div", {class: "box"}, items.map(x => h("div", {style: "overflow-wrap:anywhere"}, "/" + x.path))),
+    h("p", {}, L("The current files are first saved on this computer, so you can undo from Activity as long as the host can be reached.")),
+    [...new Set(items.map(x => x.caution).filter(Boolean))].map(c => h("p", {class: "msg warning"}, c)), name, msg],
+    [h("button", {class: "btn", onclick: () => d.close()}, L("Cancel")), go]);
 }
 function changes(a, q, list) {
   const view = h("div", {}, h("p", {class: "dim"}, L("Choose a file to see the differences."))), K = {added: [L("New"), "ok"], removed: [L("Removed"), "error"], changed: [L("Changed"), "warning"]};
@@ -563,7 +623,7 @@ const PAGES = {
     S.hosts.length ? h("div", {class: "scroll"}, h("table", {}, h("tr", {}, [L("Name"), L("Address"), L("Version"), ""].map(x => h("th", {}, x))), S.hosts.map(o => h("tr", {}, h("td", {}, h("strong", {}, o.name)), h("td", {}, `${o.user}@${o.address}${o.port !== 22 ? ":" + o.port : ""}`), h("td", {}, o.version || L("Not a Proxmox host")), h("td", {class: "num"}, h("button", {class: "btn", onclick: () => hostForm(o)}, L("Edit"))))))) : h("div", {class: "empty"}, h("h2", {}, L("No hosts")), h("p", {class: "dim"}, L("Only SSH access as root is needed, already enabled on Proxmox VE and PBS.")))]],
   dests: [L("Destinations"), () => [head(L("Destinations"), L("The places to save to. Use more than one: if a disk fails, the other copy remains."), h("button", {class: "btn main", onclick: () => destForm()}, L("Add destination"))),
     S.dests.length ? h("div", {class: "scroll"}, h("table", {}, h("tr", {}, [L("Name"), L("Type"), L("Location"), ""].map(x => h("th", {}, x))), S.dests.map(o => h("tr", {}, h("td", {}, h("strong", {}, o.name)), h("td", {class: "nowrap"}, DT[o.type]), h("td", {}, o.type === "folder" ? o.path : o.type === "smb" ? `//${o.address}/${o.share}${o.path ? "/" + o.path : ""}` : o.type === "sftp" ? `${o.user}@${o.address}:${o.path || "~"}` : `${o.bucket}/${o.path}`), h("td", {class: "num"}, h("button", {class: "btn", onclick: () => destForm(o)}, L("Edit"))))))) : h("div", {class: "empty"}, h("h2", {}, L("No destinations")), h("p", {class: "dim"}, L("Start with a folder on this computer.")))]],
-  runs: [L("Activity"), () => [head(L("Activity"), L("All backups run, latest first.")), S.runs.length ? h("div", {class: "scroll"}, h("table", {}, h("tr", {}, [L("When"), "Backup", "Host", L("Result"), L("Duration"), ""].map(x => h("th", {}, x))), S.runs.slice(0, 200).map(r => h("tr", {}, h("td", {class: "nowrap"}, when(r.start)), h("td", {}, r.jobName), h("td", {}, r.hostName), h("td", {}, statusText(r)), h("td", {class: "nowrap"}, r.status === "queued" ? "" : lasted(r)), h("td", {class: "num"}, h("button", {class: "btn", onclick: () => runDialog(r.id)}, L("Details"))))))) : h("div", {class: "empty"}, h("h2", {}, L("No activity yet")), h("p", {class: "dim"}, L("Run a backup and its result will appear here.")))]],
+  runs: [L("Activity"), () => [head(L("Activity"), L("Backups and restores, latest first.")), S.runs.length ? h("div", {class: "scroll"}, h("table", {}, h("tr", {}, [L("When"), L("Operation"), "Host", L("Result"), L("Duration"), ""].map(x => h("th", {}, x))), S.runs.slice(0, 200).map(r => h("tr", {}, h("td", {class: "nowrap"}, when(r.start)), h("td", {}, runName(r)), h("td", {}, r.hostName), h("td", {}, statusText(r)), h("td", {class: "nowrap"}, r.status === "queued" ? "" : lasted(r)), h("td", {class: "num"}, h("button", {class: "btn", onclick: () => runDialog(r.id)}, L("Details"))))))) : h("div", {class: "empty"}, h("h2", {}, L("No activity yet")), h("p", {class: "dim"}, L("Run a backup and its result will appear here.")))]],
   settings: [L("Settings"), () => {
     const call = (p, q, ok) => async e => { await busy(e.target, L("One moment…"), async () => { await api(p, q); await refresh(); toast(ok); }); };
     return [head(L("Settings")),
