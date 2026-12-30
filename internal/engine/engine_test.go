@@ -122,10 +122,10 @@ func TestNext(t *testing.T) {
 }
 
 func TestNameHosts(t *testing.T) {
-	c := &model.Config{Hosts: []model.Host{{ID: "1", Name: "NIKE"}, {ID: "2", Name: "Casa Mia"}}, Jobs: []model.Job{{ID: "j", HostID: "1"}}}
+	c := &model.Config{Hosts: []model.Host{{ID: "1", Name: "PVE1"}, {ID: "2", Name: "Casa Mia"}}, Jobs: []model.Job{{ID: "j", HostID: "1"}}}
 	l := []Archive{{Host: "pbs", JobID: "j"}, {Host: "casa-mia", JobID: "deleted"}, {Host: "gone", JobID: "deleted"}}
 	NameHosts(l, c)
-	if l[0].HostName != "NIKE" || l[1].HostName != "Casa Mia" || l[2].HostName != "gone" {
+	if l[0].HostName != "PVE1" || l[1].HostName != "Casa Mia" || l[2].HostName != "gone" {
 		t.Fatalf("%+v", l)
 	}
 }
